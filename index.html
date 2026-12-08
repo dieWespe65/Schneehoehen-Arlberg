@@ -103,8 +103,8 @@ async function forecast(list){
   const boxes=[...document.querySelectorAll(".fc")];
   const coords=i=>list.map(x=>x[1].geometry.coordinates[i]).join(",");
   const q=new URLSearchParams({latitude:coords(1),longitude:coords(0),elevation:coords(2),
-    current:"temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m",
-    daily:"snowfall_sum,temperature_2m_min,temperature_2m_max,weather_code,wind_gusts_10m_max",timezone:"Europe/Vienna",forecast_days:7});
+    current:"temperature_2m,apparent_temperature,weather_code,wind_speed_10m",
+    daily:"snowfall_sum,temperature_2m_min,temperature_2m_max,weather_code",timezone:"Europe/Vienna",forecast_days:7});
   try{
     const res=await fetch("https://api.open-meteo.com/v1/forecast?"+q);
     if(!res.ok) throw new Error("HTTP "+res.status);
@@ -116,10 +116,10 @@ async function forecast(list){
       const total=snow.reduce((a,v)=>a+(v??0),0);
       boxes.find(b=>b.dataset.station===name).innerHTML=`<strong>Wetter aktuell (Modell)</strong>
         <div class="now"><span class="sym">${sym}</span> ${text}, ${grad(c.temperature_2m)} (gefühlt ${grad(c.apparent_temperature)})</div>
-        <div class="muted">Wind ${zahl(c.wind_speed_10m)} km/h, Böen ${zahl(c.wind_gusts_10m)} km/h</div>
+        <div class="muted">Wind ${zahl(c.wind_speed_10m)} km/h</div>
         <p><strong>Neuschnee-Prognose: ${Math.round(total)} cm in 7 Tagen</strong></p>
-        <div class="week">${d.time.map((t,j)=>`<div class="day">${snow[j]===null?"–":Math.round(snow[j])}<div class="col"><div style="height:${(snow[j]??0)/max*100}%"></div></div>${fmt(t,{weekday:"short"})}<div class="sym" title="${wetter(d.weather_code[j])[1]}">${wetter(d.weather_code[j])[0]}</div>${grad(d.temperature_2m_max[j])}<br>${grad(d.temperature_2m_min[j])}<br>${zahl(d.wind_gusts_10m_max[j])}</div>`).join("")}</div>
-        <div class="muted">Ab heute. Oben Neuschnee in cm, darunter Wetter, Höchst- und Tiefsttemperatur, stärkste Böe in km/h. Modellwerte, spätere Tage sind unsicherer.</div>`;
+        <div class="week">${d.time.map((t,j)=>`<div class="day">${snow[j]===null?"–":Math.round(snow[j])}<div class="col"><div style="height:${(snow[j]??0)/max*100}%"></div></div>${fmt(t,{weekday:"short"})}<div class="sym" title="${wetter(d.weather_code[j])[1]}">${wetter(d.weather_code[j])[0]}</div>${grad(d.temperature_2m_max[j])}<br>${grad(d.temperature_2m_min[j])}</div>`).join("")}</div>
+        <div class="muted">Ab heute. Oben Neuschnee in cm, darunter Wetter, Höchst- und Tiefsttemperatur. Modellwerte, spätere Tage sind unsicherer.</div>`;
     });
   }catch(e){
     boxes.forEach(b=>b.textContent="Prognose konnte nicht geladen werden ("+e.message+").");
