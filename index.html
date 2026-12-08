@@ -18,6 +18,8 @@ main{max-width:960px;margin:auto}
 .col{height:80px;display:flex;align-items:flex-end;border-bottom:1px solid var(--grid)}
 .col div{width:100%;background:var(--bar);border-radius:4px 4px 0 0}
 a{color:var(--bar)}
+.now{margin-top:10px;font-size:1rem}
+.sym{font-size:1.2rem;line-height:1.5}
 .fc{margin-top:14px;border-top:1px solid var(--grid);padding-top:10px}
 </style>
 </head>
@@ -32,7 +34,7 @@ Für Touren und Variantenfahrten immer den aktuellen Lawinenbericht lesen.</p></
 </main>
 <script>
 const BASE="https://static.avalanche.report/weather_stations/";
-const STATIONS=["Ulmerhütte","Kapall Schneestation","Gampberg Schneestation","Rendl Riffel 1","Äußere Rendlalpe"];
+const STATIONS=["Ulmerhütte","Kapall Schneestation"];
 const fmt=(d,o)=>new Date(d).toLocaleString("de-CH",{timeZone:"Europe/Vienna",...o});
 const num=v=>Number.isFinite(v)?v:null;
 
@@ -79,24 +81,45 @@ async function load(){
   forecast(STATIONS.map(n=>[n,now[n.normalize()]]).filter(x=>x[1]));
 }
 
-// Neuschneeprognose von Open-Meteo für Lage und Höhe jeder Station
+// WMO-Wettercode in Symbol und Text
+function wetter(c){
+  if(c===0) return ["☀️","sonnig"];
+  if(c<=2) return ["🌤️","teils bewölkt"];
+  if(c===3) return ["☁️","bedeckt"];
+  if(c<=48) return ["🌫️","Nebel"];
+  if(c<=67) return ["🌧️","Regen"];
+  if(c<=77) return ["🌨️","Schneefall"];
+  if(c<=82) return ["🌦️","Regenschauer"];
+  if(c<=86) return ["🌨️","Schneeschauer"];
+  if(c>=95) return ["⛈️","Gewitter"];
+  return ["·","unbekannt"];
+}
+const grad=v=>v===null||v===undefined?"–":Math.round(v)+"°";
+const zahl=v=>v===null||v===undefined?"–":Math.round(v);
+
+// Wetter und Neuschneeprognose von Open-Meteo für Lage und Höhe jeder Station
 async function forecast(list){
   if(!list.length) return;
   const boxes=[...document.querySelectorAll(".fc")];
   const coords=i=>list.map(x=>x[1].geometry.coordinates[i]).join(",");
   const q=new URLSearchParams({latitude:coords(1),longitude:coords(0),elevation:coords(2),
-    daily:"snowfall_sum,temperature_2m_min,temperature_2m_max",timezone:"Europe/Vienna",forecast_days:7});
+    current:"temperature_2m,apparent_temperature,weather_code,wind_speed_10m,wind_gusts_10m",
+    daily:"snowfall_sum,temperature_2m_min,temperature_2m_max,weather_code,wind_gusts_10m_max",timezone:"Europe/Vienna",forecast_days:7});
   try{
     const res=await fetch("https://api.open-meteo.com/v1/forecast?"+q);
     if(!res.ok) throw new Error("HTTP "+res.status);
     const data=[await res.json()].flat();
     list.forEach(([name],i)=>{
-      const d=data[i].daily, snow=d.snowfall_sum;
+      const d=data[i].daily, snow=d.snowfall_sum, c=data[i].current;
+      const [sym,text]=wetter(c.weather_code);
       const max=Math.max(10,...snow.map(v=>v??0));
       const total=snow.reduce((a,v)=>a+(v??0),0);
-      boxes.find(b=>b.dataset.station===name).innerHTML=`<strong>Neuschnee-Prognose: ${Math.round(total)} cm in 7 Tagen</strong>
-        <div class="week">${d.time.map((t,j)=>`<div class="day">${snow[j]===null?"–":Math.round(snow[j])}<div class="col"><div style="height:${(snow[j]??0)/max*100}%"></div></div>${fmt(t,{weekday:"short"})}<br>${d.temperature_2m_max[j]===null?"–":Math.round(d.temperature_2m_max[j])+"°"}</div>`).join("")}</div>
-        <div class="muted">Ab heute: Neuschnee in cm pro Tag, darunter Höchsttemperatur. Modellwerte, spätere Tage sind unsicherer.</div>`;
+      boxes.find(b=>b.dataset.station===name).innerHTML=`<strong>Wetter aktuell (Modell)</strong>
+        <div class="now"><span class="sym">${sym}</span> ${text}, ${grad(c.temperature_2m)} (gefühlt ${grad(c.apparent_temperature)})</div>
+        <div class="muted">Wind ${zahl(c.wind_speed_10m)} km/h, Böen ${zahl(c.wind_gusts_10m)} km/h</div>
+        <p><strong>Neuschnee-Prognose: ${Math.round(total)} cm in 7 Tagen</strong></p>
+        <div class="week">${d.time.map((t,j)=>`<div class="day">${snow[j]===null?"–":Math.round(snow[j])}<div class="col"><div style="height:${(snow[j]??0)/max*100}%"></div></div>${fmt(t,{weekday:"short"})}<div class="sym" title="${wetter(d.weather_code[j])[1]}">${wetter(d.weather_code[j])[0]}</div>${grad(d.temperature_2m_max[j])}<br>${grad(d.temperature_2m_min[j])}<br>${zahl(d.wind_gusts_10m_max[j])}</div>`).join("")}</div>
+        <div class="muted">Ab heute. Oben Neuschnee in cm, darunter Wetter, Höchst- und Tiefsttemperatur, stärkste Böe in km/h. Modellwerte, spätere Tage sind unsicherer.</div>`;
     });
   }catch(e){
     boxes.forEach(b=>b.textContent="Prognose konnte nicht geladen werden ("+e.message+").");
