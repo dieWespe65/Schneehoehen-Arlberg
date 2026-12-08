@@ -61,7 +61,7 @@ def wetter_zeilen(station: dict) -> list[str]:
     q = urllib.parse.urlencode({
         "latitude": lat, "longitude": lon, "elevation": hoehe,
         "current": "temperature_2m,weather_code",
-        "daily": "weather_code,snowfall_sum,temperature_2m_max,temperature_2m_min,wind_gusts_10m_max",
+        "daily": "weather_code,snowfall_sum,temperature_2m_max,temperature_2m_min",
         "timezone": "Europe/Vienna", "forecast_days": 4,
     })
     w = hole_json(WETTER_URL + q)
@@ -73,7 +73,7 @@ def wetter_zeilen(station: dict) -> list[str]:
         zeilen.append(
             f"{name}: {wetter_text(d['weather_code'][i])}, "
             f"{zahl(d['temperature_2m_min'][i])}/{zahl(d['temperature_2m_max'][i], '°')}, "
-            f"neu {zahl(d['snowfall_sum'][i], ' cm')}, Böen {zahl(d['wind_gusts_10m_max'][i])}"
+            f"neu {zahl(d['snowfall_sum'][i], ' cm')}"
         )
     return zeilen
 
