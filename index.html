@@ -18,6 +18,7 @@ main{max-width:960px;margin:auto}
 .col{height:80px;display:flex;align-items:flex-end;border-bottom:1px solid var(--grid)}
 .col div{width:100%;background:var(--bar);border-radius:4px 4px 0 0}
 a{color:var(--bar)}
+.fc{margin-top:14px;border-top:1px solid var(--grid);padding-top:10px}
 </style>
 </head>
 <body>
@@ -26,7 +27,7 @@ a{color:var(--bar)}
 <p class="muted">Automatische Messstationen. Die Werte sind keine Pistenschneehöhen.</p>
 <div class="cards" id="cards">Lade …</div>
 <footer><p>Daten: <a href="https://lawine.tirol.gv.at/">Lawinenwarndienst Tirol</a> und Partner über
-<a href="https://avalanche.report/">avalanche.report</a>. Ungeprüfte Messwerte ohne Gewähr.
+<a href="https://avalanche.report/">avalanche.report</a>. Prognose: <a href="https://open-meteo.com/">Open-Meteo.com</a> (CC BY 4.0). Ungeprüfte Messwerte ohne Gewähr.
 Für Touren und Variantenfahrten immer den aktuellen Lawinenbericht lesen.</p></footer>
 </main>
 <script>
@@ -73,8 +74,33 @@ async function load(){
       <div class="muted">${info}</div>
       <div class="muted">${num(p.LT)===null?"":"Luft "+p.LT.toFixed(1)+" °C · "}Stand ${fmt(p.date,{dateStyle:"short",timeStyle:"short"})}</div>
       <div class="week">${hist.map(h=>`<div class="day">${h.v===null?"–":Math.round(h.v)}<div class="col"><div style="height:${Math.max(0,h.v??0)/max*100}%"></div></div>${fmt(h.day,{day:"2-digit",month:"2-digit"})}</div>`).join("")}</div>
-      <div class="muted">Schneehöhe der letzten 7 Tage am Morgen, in cm</div></section>`;
+      <div class="muted">Schneehöhe der letzten 7 Tage am Morgen, in cm</div><div class="fc" data-station="${name}">Lade Prognose …</div></section>`;
   }).join("");
+  forecast(STATIONS.map(n=>[n,now[n.normalize()]]).filter(x=>x[1]));
+}
+
+// Neuschneeprognose von Open-Meteo für Lage und Höhe jeder Station
+async function forecast(list){
+  if(!list.length) return;
+  const boxes=[...document.querySelectorAll(".fc")];
+  const coords=i=>list.map(x=>x[1].geometry.coordinates[i]).join(",");
+  const q=new URLSearchParams({latitude:coords(1),longitude:coords(0),elevation:coords(2),
+    daily:"snowfall_sum,temperature_2m_min,temperature_2m_max",timezone:"Europe/Vienna",forecast_days:7});
+  try{
+    const res=await fetch("https://api.open-meteo.com/v1/forecast?"+q);
+    if(!res.ok) throw new Error("HTTP "+res.status);
+    const data=[await res.json()].flat();
+    list.forEach(([name],i)=>{
+      const d=data[i].daily, snow=d.snowfall_sum;
+      const max=Math.max(10,...snow.map(v=>v??0));
+      const total=snow.reduce((a,v)=>a+(v??0),0);
+      boxes.find(b=>b.dataset.station===name).innerHTML=`<strong>Neuschnee-Prognose: ${Math.round(total)} cm in 7 Tagen</strong>
+        <div class="week">${d.time.map((t,j)=>`<div class="day">${snow[j]===null?"–":Math.round(snow[j])}<div class="col"><div style="height:${(snow[j]??0)/max*100}%"></div></div>${fmt(t,{weekday:"short"})}<br>${d.temperature_2m_max[j]===null?"–":Math.round(d.temperature_2m_max[j])+"°"}</div>`).join("")}</div>
+        <div class="muted">Ab heute: Neuschnee in cm pro Tag, darunter Höchsttemperatur. Modellwerte, spätere Tage sind unsicherer.</div>`;
+    });
+  }catch(e){
+    boxes.forEach(b=>b.textContent="Prognose konnte nicht geladen werden ("+e.message+").");
+  }
 }
 load();
 setInterval(load,30*60*1000);
