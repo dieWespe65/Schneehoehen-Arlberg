@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schneehöhen Arlberg</title>
+<style>
+:root{--bg:#f4f7f9;--card:#fff;--text:#16242e;--muted:#5d6f7c;--bar:#2b7fc0;--grid:#dde5ea}
+@media(prefers-color-scheme:dark){:root{--bg:#0f171d;--card:#18232b;--text:#e6eef3;--muted:#9aadba;--bar:#5bb8f0;--grid:#2b3a45}}
+body{margin:0;padding:24px;background:var(--bg);color:var(--text);font-family:system-ui,sans-serif}
+main{max-width:960px;margin:auto}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+.card{background:var(--card);border-radius:12px;padding:16px}
+.value{font-size:2.2rem;font-weight:700}
+.muted,footer{color:var(--muted);font-size:.85rem}
+.week{display:flex;gap:6px;align-items:flex-end;margin-top:12px}
+.day{flex:1;text-align:center;font-size:.72rem;color:var(--muted)}
+.col{height:80px;display:flex;align-items:flex-end;border-bottom:1px solid var(--grid)}
+.col div{width:100%;background:var(--bar);border-radius:4px 4px 0 0}
+a{color:var(--bar)}
+</style>
+</head>
+<body>
+<main>
+<h1>Schneehöhen Arlberg</h1>
+<p class="muted">Automatische Messstationen. Die Werte sind keine Pistenschneehöhen.</p>
+<div class="cards" id="cards">Lade …</div>
+<footer><p>Daten: <a href="https://lawine.tirol.gv.at/">Lawinenwarndienst Tirol</a> und Partner über
+<a href="https://avalanche.report/">avalanche.report</a>. Ungeprüfte Messwerte ohne Gewähr.
+Für Touren und Variantenfahrten immer den aktuellen Lawinenbericht lesen.</p></footer>
+</main>
+<script>
+const BASE="https://static.avalanche.report/weather_stations/";
+const STATIONS=["Ulmerhütte","Kapall Schneestation","Gampberg Schneestation","Rendl Riffel 1","Äußere Rendlalpe"];
+const fmt=(d,o)=>new Date(d).toLocaleString("de-CH",{timeZone:"Europe/Vienna",...o});
+const num=v=>Number.isFinite(v)?v:null;
+
+async function get(file){
+  const res=await fetch(BASE+file);
+  if(!res.ok) throw new Error("HTTP "+res.status);
+  const json=await res.json();
+  const map={};
+  for(const f of json.features) map[f.properties.name.normalize()]=f;
+  return map;
+}
+// Archivdatei vom jeweiligen Tag, 05:00 UTC (= 06:00 Winterzeit)
+const archive=i=>{
+  const day=new Date(Date.now()-i*864e5).toISOString().slice(0,10);
+  return get(day+"_05-00_stations.geojson").then(map=>({day,map})).catch(()=>({day,map:{}}));
+};
+
+function change(label,v){
+  if(v===null) return "";
+  const r=Math.round(v);
+  return `${label}: ${r>0?"+":""}${r} cm`;
+}
+
+async function load(){
+  const el=document.getElementById("cards");
+  let now;
+  try{ now=await get("stations.geojson"); }
+  catch(e){ el.textContent="Daten konnten nicht geladen werden ("+e.message+")."; return; }
+  const week=await Promise.all([7,6,5,4,3,2,1].map(archive));
+  el.innerHTML=STATIONS.map(name=>{
+    const f=now[name.normalize()];
+    if(!f) return `<section class="card"><strong>${name}</strong><p>Station liefert zurzeit keine Daten.</p></section>`;
+    const p=f.properties, hs=num(p.HS), alt=f.geometry.coordinates[2];
+    const hist=week.map(w=>({day:w.day,v:num(w.map[name.normalize()]?.properties.HS)}));
+    const max=Math.max(1,...hist.map(h=>h.v??0));
+    const info=[change("24 h",num(p.HSD24)),change("72 h",num(p.HSD72))].filter(Boolean).join(" · ");
+    return `<section class="card"><strong>${name}</strong> <span class="muted">${Math.round(alt)} m</span>
+      <div class="value">${hs===null?"–":Math.round(hs)+" cm"}</div>
+      <div class="muted">${info}</div>
+      <div class="muted">${num(p.LT)===null?"":"Luft "+p.LT.toFixed(1)+" °C · "}Stand ${fmt(p.date,{dateStyle:"short",timeStyle:"short"})}</div>
+      <div class="week">${hist.map(h=>`<div class="day">${h.v===null?"–":Math.round(h.v)}<div class="col"><div style="height:${Math.max(0,h.v??0)/max*100}%"></div></div>${fmt(h.day,{day:"2-digit",month:"2-digit"})}</div>`).join("")}</div>
+      <div class="muted">Schneehöhe der letzten 7 Tage am Morgen, in cm</div></section>`;
+  }).join("");
+}
+load();
+setInterval(load,30*60*1000);
+</script>
+</body>
+</html>
