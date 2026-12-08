@@ -1,0 +1,20 @@
+on:
+  schedule:
+    - cron: "47 6 * * *"
+      timezone: "Europe/Zurich"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  senden:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python arlberg_schnee.py
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
