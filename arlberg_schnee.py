@@ -10,9 +10,12 @@ import sys
 import unicodedata
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 STATIONEN_URL = "https://static.avalanche.report/weather_stations/stations.geojson"
+ARCHIV_URL = "https://static.avalanche.report/weather_stations/{tag}_05-00_stations.geojson"
+BILD = "schnee.png"
+TAGE = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
 WETTER_URL = "https://api.open-meteo.com/v1/forecast?"
 
 # Anzeigename -> Stationsname in den Daten
@@ -56,18 +59,18 @@ def schnee_zeile(p: dict) -> str:
     return text
 
 
-def wetter_zeilen(station: dict) -> list[str]:
+def wetter_zeilen(station: dict) -> tuple[list[str], dict]:
     lon, lat, hoehe = station["geometry"]["coordinates"][:3]
     q = urllib.parse.urlencode({
         "latitude": lat, "longitude": lon, "elevation": hoehe,
         "current": "temperature_2m,weather_code",
         "daily": "weather_code,snowfall_sum,temperature_2m_max,temperature_2m_min",
-        "timezone": "Europe/Vienna", "forecast_days": 4,
+        "timezone": "Europe/Vienna", "forecast_days": 7,
     })
     w = hole_json(WETTER_URL + q)
     c, d = w["current"], w["daily"]
     zeilen = [f"Jetzt: {wetter_text(c['weather_code'])}, {zahl(c['temperature_2m'], '°')}"]
-    for i, tag in enumerate(d["time"]):
+    for i, tag in enumerate(d["time"][:4]):
         name = "Heute" if i == 0 else ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"][
             datetime.fromisoformat(tag).weekday()]
         zeilen.append(
@@ -75,12 +78,37 @@ def wetter_zeilen(station: dict) -> list[str]:
             f"{zahl(d['temperature_2m_min'][i])}/{zahl(d['temperature_2m_max'][i], '°')}, "
             f"neu {zahl(d['snowfall_sum'][i], ' cm')}"
         )
-    return zeilen
+    return zeilen, d
 
 
-def baue_nachricht() -> str:
+def verlauf(name: str, archiv: dict) -> list:
+    """[(Datum, Schneehoehe), ...] der letzten Tage am Morgen"""
+    punkte = []
+    for tag, stationen in archiv.items():
+        f = stationen.get(nfc(name))
+        hs = f["properties"].get("HS") if f else None
+        if hs is not None:
+            punkte.append((tag, float(hs)))
+    return sorted(punkte)
+
+
+def hole_archiv() -> dict:
+    archiv = {}
+    for n in range(7, 0, -1):
+        tag = (datetime.now(timezone.utc) - timedelta(days=n)).date()
+        try:
+            daten = hole_json(ARCHIV_URL.format(tag=tag.isoformat()))
+            archiv[tag] = {nfc(f["properties"]["name"]): f for f in daten["features"]}
+        except Exception:
+            pass  # Tag ohne Archivdatei einfach auslassen
+    return archiv
+
+
+def baue_nachricht() -> tuple[str, dict]:
     daten = hole_json(STATIONEN_URL)
     stationen = {nfc(f["properties"]["name"]): f for f in daten["features"]}
+    archiv = hole_archiv()
+    grafik = {}
     bloecke = []
     for anzeige, name in STATIONEN.items():
         station = stationen.get(nfc(name))
@@ -88,12 +116,95 @@ def baue_nachricht() -> str:
             bloecke.append(f"{anzeige}: keine Stationsdaten")
             continue
         zeilen = [anzeige.upper(), schnee_zeile(station["properties"])]
+        hist = verlauf(name, archiv)
+        hs = station["properties"].get("HS")
+        if hs is not None:
+            hist.append((datetime.now(timezone.utc).date(), float(hs)))
+        grafik[anzeige] = {"hist": hist, "fc": None}
         try:
-            zeilen += wetter_zeilen(station)
+            z, d = wetter_zeilen(station)
+            zeilen += z
+            grafik[anzeige]["fc"] = d
         except Exception as e:  # Schneehoehe trotzdem senden
             zeilen.append(f"Wetter nicht verfügbar ({type(e).__name__})")
         bloecke.append("\n".join(zeilen))
-    return "\n\n".join(bloecke)
+    return "\n\n".join(bloecke), grafik
+
+
+
+def _stil():
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    return plt, {"linie": "#1f6fb5", "text": "#1d2a33", "grau": "#8a98a3", "gitter": "#e3e8ec", "weiss": "#ffffff"}
+
+
+def _achse(ax, f):
+    ax.set_facecolor(f["weiss"])
+    ax.grid(axis="y", color=f["gitter"], lw=0.8)
+    ax.set_axisbelow(True)
+    for seite in ("top", "right", "left"):
+        ax.spines[seite].set_visible(False)
+    ax.spines["bottom"].set_color("#cfd6dc")
+    ax.tick_params(axis="both", length=0, labelsize=8, labelcolor=f["text"])
+
+
+def sende_bild(pfad: str, titel: str) -> None:
+    topic = os.environ.get("NTFY_TOPIC", "").strip()
+    if not topic:
+        print(f"Grafik gespeichert: {pfad}")
+        return
+    with open(pfad, "rb") as f:
+        req = urllib.request.Request(
+            f"https://ntfy.sh/{topic}", data=f.read(), method="PUT",
+            headers={"Filename": os.path.basename(pfad), "Title": titel, "Content-Type": "image/png"})
+    urllib.request.urlopen(req, timeout=60).close()
+
+
+def zeichne(grafik: dict) -> bool:
+    try:
+        plt, f = _stil()
+    except ImportError:
+        return False
+    n = len(grafik)
+    fig, achsen = plt.subplots(n, 2, figsize=(9, 3.3 * n + 0.7), facecolor=f["weiss"], squeeze=False)
+    for zeile, (name, g) in enumerate(grafik.items()):
+        ax = achsen[zeile][0]
+        _achse(ax, f)
+        hist = g["hist"]
+        if hist:
+            x = list(range(len(hist)))
+            y = [v for _, v in hist]
+            ax.plot(x, y, color=f["linie"], lw=2)
+            ax.scatter(x, y, s=30, color=f["linie"], edgecolor=f["weiss"], linewidth=1.3, zorder=3)
+            ax.annotate(f"{y[-1]:.0f}", (x[-1], y[-1]), xytext=(0, 8), textcoords="offset points",
+                        ha="center", fontsize=10, fontweight="bold", color=f["text"])
+            ax.set_xticks(x)
+            ax.set_xticklabels([("heute" if i == len(hist) - 1 else f"{t:%d.%m.}") for i, (t, _) in enumerate(hist)],
+                               rotation=45, ha="right")
+            ax.set_ylim(max(0, min(y) - 8), max(y) + 10)
+        ax.set_title(f"{name}: Schneehöhe in cm", loc="left", fontsize=10, fontweight="bold", color=f["text"])
+        ax = achsen[zeile][1]
+        _achse(ax, f)
+        d = g["fc"]
+        if d:
+            snow = [v or 0 for v in d["snowfall_sum"]]
+            x = list(range(len(snow)))
+            ax.bar(x, snow, color=f["linie"], width=0.6)
+            for i, v in enumerate(snow):
+                ax.annotate(f"{v:.0f}", (i, v), xytext=(0, 3), textcoords="offset points", ha="center",
+                            fontsize=9, color=f["text"])
+            ax.set_xticks(x)
+            ax.set_xticklabels(["heute" if i == 0 else TAGE[datetime.fromisoformat(t).weekday()]
+                                for i, t in enumerate(d["time"])])
+            ax.set_ylim(0, max(10, max(snow) * 1.2))
+        else:
+            ax.text(0.5, 0.5, "Prognose nicht verfügbar", ha="center", color=f["grau"], transform=ax.transAxes)
+        ax.set_title("Neuschnee-Prognose in cm", loc="left", fontsize=10, fontweight="bold", color=f["text"])
+    fig.tight_layout()
+    fig.savefig(BILD, dpi=150, facecolor=f["weiss"])
+    plt.close(fig)
+    return True
 
 
 def benachrichtige(titel: str, text: str) -> None:
@@ -114,7 +225,13 @@ def benachrichtige(titel: str, text: str) -> None:
 
 
 def main() -> int:
-    benachrichtige("Schnee Arlberg", baue_nachricht())
+    text, grafik = baue_nachricht()
+    benachrichtige("Schnee Arlberg", text)
+    try:
+        if zeichne(grafik):
+            sende_bild(BILD, "Schnee Arlberg Grafik")
+    except Exception as e:  # Text wurde schon gesendet
+        print(f"Grafik nicht gesendet: {type(e).__name__}: {e}", file=sys.stderr)
     return 0
 
 
